@@ -34,10 +34,10 @@ const INVESTMENT_PACKAGES: InvestmentPackage[] = [
     icon: <BoltIcon className="w-5 h-5 text-white" />,
     description: "Pilihan tepat untuk pemula dengan modal terjangkau dan potensi hasil tinggi.",
     tiers: [
-      { investment: "300.000", profit: "8.000.000" },
-      { investment: "500.000", profit: "15.000.000" },
-      { investment: "800.000", profit: "17.000.000" },
-      { investment: "1.000.000", profit: "21.000.000" },
+      { investment: "300.000", profit: "12.000.000" },
+      { investment: "500.000", profit: "22.000.000" },
+      { investment: "800.000", profit: "25.000.000" },
+      { investment: "1.000.000", profit: "31.000.000" },
     ]
   },
   {
@@ -47,10 +47,10 @@ const INVESTMENT_PACKAGES: InvestmentPackage[] = [
     icon: <ShieldCheckIcon className="w-5 h-5 text-white" />,
     description: "Tingkat lanjutan untuk trader yang ingin memperbesar skala imbal hasil.",
     tiers: [
-      { investment: "1.200.000", profit: "24.000.000" },
-      { investment: "1.600.000", profit: "28.000.000" },
-      { investment: "2.000.000", profit: "32.000.000" },
-      { investment: "2.400.000", profit: "45.000.000" },
+      { investment: "1.200.000", profit: "36.000.000" },
+      { investment: "1.600.000", profit: "42.000.000" },
+      { investment: "2.000.000", profit: "48.000.000" },
+      { investment: "2.400.000", profit: "67.500.000" },
     ]
   },
   {
@@ -60,10 +60,10 @@ const INVESTMENT_PACKAGES: InvestmentPackage[] = [
     icon: <TrophyIcon className="w-5 h-5 text-white" />,
     description: "Paket populer untuk investor dengan hasil maksimal dan likuiditas cepat.",
     tiers: [
-      { investment: "3.000.000", profit: "50.000.000" },
-      { investment: "3.500.000", profit: "70.000.000" },
-      { investment: "4.000.000", profit: "90.000.000" },
-      { investment: "5.000.000", profit: "120.000.000" },
+      { investment: "3.000.000", profit: "75.000.000" },
+      { investment: "3.500.000", profit: "105.000.000" },
+      { investment: "4.000.000", profit: "135.000.000" },
+      { investment: "5.000.000", profit: "180.000.000" },
     ]
   },
   {
@@ -73,10 +73,10 @@ const INVESTMENT_PACKAGES: InvestmentPackage[] = [
     icon: <RocketLaunchIcon className="w-5 h-5 text-white" />,
     description: "Portofolio premium untuk pertumbuhan kapital tinggi dan alokasi optimal.",
     tiers: [
-      { investment: "6.000.000", profit: "160.000.000" },
-      { investment: "7.000.000", profit: "200.000.000" },
-      { investment: "8.000.000", profit: "240.000.000" },
-      { investment: "9.000.000", profit: "280.000.000" },
+      { investment: "6.000.000", profit: "240.000.000" },
+      { investment: "7.000.000", profit: "300.000.000" },
+      { investment: "8.000.000", profit: "360.000.000" },
+      { investment: "9.000.000", profit: "420.000.000" },
     ]
   }
 ];
@@ -88,7 +88,7 @@ const SIGNATURE_PACKAGE: InvestmentPackage = {
   icon: <SparklesIcon className="w-6 h-6 text-amber-300" />,
   description: "Paket eksklusif kelas atas dengan imbal hasil terbesar dan pendampingan akun prioritas penuh.",
   tiers: [
-    { investment: "15.000.000", profit: "400.000.000" }
+    { investment: "15.000.000", profit: "460.000.000" }
   ]
 };
 
@@ -399,7 +399,7 @@ const InvestmentPage: React.FC = () => {
             
             <div className="p-4 overflow-y-auto flex-1 flex flex-col items-center bg-slate-50">
               <img 
-                src="/assets/aistudio/photo_2026-10-23_06-33-49_c6925917.jpg" 
+                src="/assets/aistudio/photo_2026-12-28_11-59-47_5aca2602.jpg" 
                 alt="Brosur Paket Investasi Dupoin" 
                 className="w-full max-h-[70vh] object-contain rounded-xl shadow-md border border-gray-200"
               />
