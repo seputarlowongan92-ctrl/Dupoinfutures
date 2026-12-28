@@ -5,7 +5,7 @@ import { TradeDirection, TradeHistoryItem } from '../../types';
 import * as tradeService from '../../services/tradeService';
 import { ClockIcon, ArrowPathIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 
-const TIME_PACKAGES = ['1 Menit', '5 Menit', '15 Menit', '30 Menit', '1 Jam', '3 Jam', '1 Hari'];
+const TIME_PACKAGES = ['10 Detik', '1 Menit', '5 Menit', '15 Menit', '30 Menit', '1 Jam', '3 Jam', '1 Hari'];
 
 interface MarketOption {
   label: string;
