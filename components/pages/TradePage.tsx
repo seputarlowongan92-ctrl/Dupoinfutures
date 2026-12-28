@@ -15,6 +15,10 @@ import {
   formatStakeDate,
   formatMarketRate,
   fetchLiveMarketRate,
+  getWinPayout,
+  getWinPercentLabel,
+  getPosterTier,
+  formatTradeNotificationMessage,
 } from '../../services/tradeHelpers';
 import {
   ClockIcon,
@@ -158,7 +162,7 @@ const TradePage: React.FC = () => {
         const won =
           latest.trx === 'BUY' ? finalRateEnd > latest.rateStake : finalRateEnd < latest.rateStake;
         const finalStatus: TradeStatus = won ? 'Win' : 'Loss';
-        const returnAmount = latest.amount * 2;
+        const returnAmount = getWinPayout(latest.amount);
 
         await tradeService.updateTradeHistory(latest.id, {
           rateEnd: finalRateEnd,
@@ -169,16 +173,16 @@ const TradePage: React.FC = () => {
           const currentUser = await authService.getCurrentUser();
           const currentBal = currentUser ? Number(currentUser.balance) : balance;
           await authService.updateUserBalance(user.id, currentBal + returnAmount);
-          await authService.addUserNotification(
-            user.id,
-            `Trade WIN [${latest.id}] ${latest.market} (${latest.trx} ${latest.package}): Profit ${formatStakeRp(returnAmount)} (200%).`
-          );
-        } else {
-          await authService.addUserNotification(
-            user.id,
-            `Trade LOSS [${latest.id}] ${latest.market} (${latest.trx} ${latest.package}): Stake ${formatStakeRp(latest.amount)} tidak mencapai target rate.`
-          );
         }
+
+        await authService.replaceTradeNotification(
+          user.id,
+          latest.id,
+          formatTradeNotificationMessage({
+            ...latest,
+            status: finalStatus,
+          })
+        );
 
         await refreshUser();
         await fetchTransactions();
@@ -465,13 +469,13 @@ const TradePage: React.FC = () => {
           {/* Outcome / Countdown Banner */}
           {activeStake.status === 'Pending' && (
             <div className="w-full rounded-md bg-[#00B87C] text-white font-bold text-center text-xs sm:text-sm py-2.5 px-3 mb-4 shadow-sm tabular-nums">
-              Potential WIN {formatStakeRp(activeStake.amount * 2)} (200%) -{' '}
+              Potential WIN {formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)}) -{' '}
               {formatCountdownLabel(getCountdownSeconds(activeStake))}
             </div>
           )}
           {activeStake.status === 'Win' && (
             <div className="w-full rounded-md bg-[#00C99A] text-white font-bold text-center text-xs sm:text-sm py-2.5 px-3 mb-4 shadow-sm tabular-nums">
-              You WIN {formatStakeRp(activeStake.amount * 2)} (200%)
+              You WIN {formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)})
             </div>
           )}
           {activeStake.status === 'Loss' && (
@@ -496,9 +500,16 @@ const TradePage: React.FC = () => {
 
             <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
               <span className="text-[#89939D]">Amount Stake :</span>
-              <span className="text-[#45545C] font-bold text-right tabular-nums">
-                {formatStakeRp(activeStake.amount)}
-              </span>
+              <div className="flex items-center gap-2">
+                {getPosterTier(activeStake.amount) && (
+                  <span className="px-2 py-0.5 rounded bg-[#08B9ED]/15 text-[#08B9ED] text-[10px] font-bold uppercase">
+                    PAKET {getPosterTier(activeStake.amount)!.paket}
+                  </span>
+                )}
+                <span className="text-[#45545C] font-bold text-right tabular-nums">
+                  {formatStakeRp(activeStake.amount)}
+                </span>
+              </div>
             </div>
 
             <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
@@ -561,12 +572,12 @@ const TradePage: React.FC = () => {
               <span className="text-[#89939D]">Win/Loss :</span>
               {activeStake.status === 'Pending' && (
                 <span className="text-[#45545C] font-bold text-right tabular-nums">
-                  {formatStakeRp(activeStake.amount * 2)} (200%)
+                  {formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)})
                 </span>
               )}
               {activeStake.status === 'Win' && (
                 <span className="text-[#00B87C] font-bold text-right tabular-nums">
-                  +{formatStakeRp(activeStake.amount * 2)} (200%)
+                  +{formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)})
                 </span>
               )}
               {activeStake.status === 'Loss' && (
@@ -693,13 +704,17 @@ const TradePage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap text-right font-bold tabular-nums">
                       {item.status === 'Win' && (
-                        <span className="text-[#00B87C]">+{formatStakeRp(item.amount * 2)} (200%)</span>
+                        <span className="text-[#00B87C]">
+                          +{formatStakeRp(getWinPayout(item.amount))} ({getWinPercentLabel(item.amount)})
+                        </span>
                       )}
                       {item.status === 'Loss' && (
                         <span className="text-[#E11D48]">-{formatStakeRp(item.amount)} (0%)</span>
                       )}
                       {item.status === 'Pending' && (
-                        <span className="text-[#89939D]">{formatStakeRp(item.amount * 2)} (200%)</span>
+                        <span className="text-[#89939D]">
+                          {formatStakeRp(getWinPayout(item.amount))} ({getWinPercentLabel(item.amount)})
+                        </span>
                       )}
                     </td>
                   </tr>

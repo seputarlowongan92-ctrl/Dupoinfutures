@@ -429,6 +429,40 @@ export const addUserNotification = async (userId: string, message: string): Prom
   }
 };
 
+export const deleteTradeNotifications = async (userId: string, tradeId: string): Promise<void> => {
+  const token = `[${tradeId}]`;
+  const localUsers = getLocalUsers();
+  const u = localUsers.find(user => user.id === userId);
+  if (u && Array.isArray(u.notifications)) {
+    u.notifications = u.notifications.filter(n => !n.message.includes(token));
+    saveLocalUsers(localUsers);
+    const session = getLocalSession();
+    if (session && session.id === userId) {
+      session.notifications = u.notifications;
+      setLocalSession(session);
+    }
+  }
+
+  try {
+    await supabase
+      .from('notifications')
+      .delete()
+      .eq('user_id', userId)
+      .ilike('message', `%${token}%`);
+  } catch {
+    // local fallback handled
+  }
+};
+
+export const replaceTradeNotification = async (
+  userId: string,
+  tradeId: string,
+  message: string
+): Promise<void> => {
+  await deleteTradeNotifications(userId, tradeId);
+  await addUserNotification(userId, message);
+};
+
 export const updateUserBalance = async (userId: string, newBalance: number): Promise<void> => {
   const localUsers = getLocalUsers();
   const u = localUsers.find(user => user.id === userId);

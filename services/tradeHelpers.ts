@@ -99,3 +99,74 @@ export const fetchLiveMarketRate = async (market: MarketOption): Promise<number>
   }
   return market.defaultRate;
 };
+
+export interface PosterPayoutTier {
+  modal: number;
+  hasil: number;
+  paket: string;
+}
+
+export const POSTER_WIN_PAYOUTS: PosterPayoutTier[] = [
+  // PAKET BASIC
+  { modal: 300000, hasil: 12000000, paket: 'BASIC' },
+  { modal: 500000, hasil: 22000000, paket: 'BASIC' },
+  { modal: 800000, hasil: 25000000, paket: 'BASIC' },
+  { modal: 1000000, hasil: 31000000, paket: 'BASIC' },
+  // PAKET SILVER
+  { modal: 1200000, hasil: 36000000, paket: 'SILVER' },
+  { modal: 1600000, hasil: 42000000, paket: 'SILVER' },
+  { modal: 2000000, hasil: 48000000, paket: 'SILVER' },
+  { modal: 2400000, hasil: 67500000, paket: 'SILVER' },
+  // PAKET GOLD
+  { modal: 3000000, hasil: 75000000, paket: 'GOLD' },
+  { modal: 3500000, hasil: 105000000, paket: 'GOLD' },
+  { modal: 4000000, hasil: 135000000, paket: 'GOLD' },
+  { modal: 5000000, hasil: 180000000, paket: 'GOLD' },
+  // PAKET PLATINUM
+  { modal: 6000000, hasil: 240000000, paket: 'PLATINUM' },
+  { modal: 7000000, hasil: 300000000, paket: 'PLATINUM' },
+  { modal: 8000000, hasil: 360000000, paket: 'PLATINUM' },
+  { modal: 9000000, hasil: 420000000, paket: 'PLATINUM' },
+  // PAKET SIGNATURE
+  { modal: 15000000, hasil: 460000000, paket: 'SIGNATURE' },
+];
+
+export const getPosterTier = (amount: number): PosterPayoutTier | undefined => {
+  const rounded = Math.round(Number(amount) || 0);
+  return POSTER_WIN_PAYOUTS.find((tier) => tier.modal === rounded);
+};
+
+export const getWinPayout = (amount: number): number => {
+  const numeric = Number(amount) || 0;
+  if (numeric <= 0) return 0;
+  const tier = getPosterTier(numeric);
+  if (tier) return tier.hasil;
+  return numeric * 2;
+};
+
+export const getWinPercentLabel = (amount: number): string => {
+  const numeric = Number(amount) || 0;
+  if (numeric <= 0) return '0%';
+  const payout = getWinPayout(numeric);
+  const pct = (payout / numeric) * 100;
+  return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+};
+
+export const formatTradeNotificationMessage = (trade: {
+  id: string;
+  market: string;
+  trx: string;
+  package: string;
+  amount: number;
+  status: 'Win' | 'Loss' | 'Pending';
+}): string => {
+  if (trade.status === 'Win') {
+    const winAmount = getWinPayout(trade.amount);
+    const pct = getWinPercentLabel(trade.amount);
+    return `Trade WIN [${trade.id}] ${trade.market} (${trade.trx} ${trade.package}): Hasil ${formatStakeRp(winAmount)} (${pct}).`;
+  }
+  if (trade.status === 'Loss') {
+    return `Trade LOSS [${trade.id}] ${trade.market} (${trade.trx} ${trade.package}): Stake ${formatStakeRp(trade.amount)} tidak mencapai target rate.`;
+  }
+  return `Trade PENDING [${trade.id}] ${trade.market} (${trade.trx} ${trade.package}): Stake ${formatStakeRp(trade.amount)} sedang diproses.`;
+};

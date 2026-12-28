@@ -1,6 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { TradeDirection, TradeHistoryItem, TradeStatus, User } from '../../types';
 import * as tradeService from '../../services/tradeService';
+import * as authService from '../../services/authService';
+import { useAuth } from '../../context/AuthContext';
+import { useTransactions } from '../../context/TransactionContext';
+import {
+  formatStakeRp,
+  getWinPayout,
+  getWinPercentLabel,
+  getPosterTier,
+  formatTradeNotificationMessage,
+} from '../../services/tradeHelpers';
 import Button from '../common/Button';
 import {
   CheckCircleIcon,
@@ -52,6 +62,8 @@ const TradeHistoryAdminTab: React.FC<TradeHistoryAdminTabProps> = ({
   onRefresh,
   onMessage,
 }) => {
+  const { refreshUser } = useAuth();
+  const { fetchTransactions } = useTransactions();
   const [statusFilter, setStatusFilter] = useState<'ALL' | TradeStatus>('ALL');
   const [userFilter, setUserFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -152,14 +164,48 @@ const TradeHistoryAdminTab: React.FC<TradeHistoryAdminTabProps> = ({
     setIsModalOpen(true);
   };
 
+  const syncBalanceAndNotification = async (
+    oldTrade: TradeHistoryItem | null,
+    updatedTrade: TradeHistoryItem
+  ) => {
+    const targetUsers = await authService.getAllUsers();
+    const targetUser = targetUsers.find((u) => u.id === updatedTrade.userId);
+
+    if (targetUser && oldTrade) {
+      const oldPayout = oldTrade.status === 'Win' ? getWinPayout(oldTrade.amount) : 0;
+      const newPayout = updatedTrade.status === 'Win' ? getWinPayout(updatedTrade.amount) : 0;
+      const diff = newPayout - oldPayout;
+      if (diff !== 0) {
+        const nextBalance = Math.max(0, (Number(targetUser.balance) || 0) + diff);
+        await authService.updateUserBalance(targetUser.id, nextBalance);
+      }
+    }
+
+    await authService.replaceTradeNotification(
+      updatedTrade.userId,
+      updatedTrade.id,
+      formatTradeNotificationMessage(updatedTrade)
+    );
+
+    await refreshUser();
+    await fetchTransactions();
+  };
+
   const handleQuickStatus = async (trade: TradeHistoryItem, newStatus: TradeStatus) => {
     if (trade.status === newStatus) return;
     setSavingId(trade.id);
     try {
       const { syncedToDb } = await tradeService.updateTradeHistory(trade.id, { status: newStatus });
+      const updatedTrade: TradeHistoryItem = { ...trade, status: newStatus };
+      await syncBalanceAndNotification(trade, updatedTrade);
+
+      const payoutText =
+        newStatus === 'Win'
+          ? ` (Hasil: ${formatStakeRp(getWinPayout(trade.amount))})`
+          : '';
       onMessage({
         type: 'success',
-        text: `Status perdagangan #${trade.id} diubah menjadi ${newStatus.toUpperCase()}${syncedToDb ? ' dan tersinkron ke database.' : ' (tersimpan lokal).'}`,
+        text: `Status perdagangan #${trade.id} diubah menjadi ${newStatus.toUpperCase()}${payoutText}. Notifikasi lama diganti dengan notifikasi ${newStatus.toUpperCase()}${syncedToDb ? ' di database.' : ' (tersimpan lokal).'}`,
       });
       await onRefresh();
     } catch {
@@ -183,6 +229,9 @@ const TradeHistoryAdminTab: React.FC<TradeHistoryAdminTabProps> = ({
     setSavingId(trade.id);
     try {
       const { syncedToDb } = await tradeService.updateTradeHistory(trade.id, { amount: numeric });
+      const updatedTrade: TradeHistoryItem = { ...trade, amount: numeric };
+      await syncBalanceAndNotification(trade, updatedTrade);
+
       setAmountDrafts(prev => {
         const next = { ...prev };
         delete next[trade.id];
@@ -190,7 +239,7 @@ const TradeHistoryAdminTab: React.FC<TradeHistoryAdminTabProps> = ({
       });
       onMessage({
         type: 'success',
-        text: `Amount perdagangan #${trade.id} diperbarui menjadi Rp ${numeric.toLocaleString('id-ID')}${syncedToDb ? ' di database.' : ' (tersimpan lokal).'}`,
+        text: `Amount perdagangan #${trade.id} diperbarui menjadi ${formatStakeRp(numeric)} (Hasil Win: ${formatStakeRp(getWinPayout(numeric))}) & notifikasi disinkronkan${syncedToDb ? ' ke database.' : ' (tersimpan lokal).'}`,
       });
       await onRefresh();
     } catch {
@@ -207,10 +256,13 @@ const TradeHistoryAdminTab: React.FC<TradeHistoryAdminTabProps> = ({
     setSavingId(trade.id);
     try {
       await tradeService.deleteTradeHistory(trade.id);
+      await authService.deleteTradeNotifications(trade.userId, trade.id);
+      await refreshUser();
+      await fetchTransactions();
       setConfirmDeleteId(null);
       onMessage({
         type: 'success',
-        text: `Riwayat perdagangan #${trade.id} berhasil dihapus.`,
+        text: `Riwayat perdagangan #${trade.id} dan notifikasinya berhasil dihapus.`,
       });
       await onRefresh();
     } catch {
@@ -243,36 +295,48 @@ const TradeHistoryAdminTab: React.FC<TradeHistoryAdminTabProps> = ({
     setModalLoading(true);
     try {
       if (editingTrade) {
-        const { syncedToDb } = await tradeService.updateTradeHistory(editingTrade.id, {
+        const updatedFields = {
           userId: formState.userId,
           market: formState.market.trim() || 'ETH/BTC',
           trx: formState.trx,
-          package: formState.package.trim() || '3 Jam',
+          package: formState.package.trim() || '10 Second',
           amount: parsedAmount,
           rateStake: parsedStake,
           rateEnd: parsedEnd,
           status: formState.status,
           date: isoDate,
-        });
+        };
+        const { syncedToDb } = await tradeService.updateTradeHistory(editingTrade.id, updatedFields);
+        const updatedTrade: TradeHistoryItem = {
+          ...editingTrade,
+          ...updatedFields,
+        };
+        if (editingTrade.userId !== updatedTrade.userId) {
+          await authService.deleteTradeNotifications(editingTrade.userId, editingTrade.id);
+        }
+        await syncBalanceAndNotification(editingTrade, updatedTrade);
+
         onMessage({
           type: 'success',
-          text: `Riwayat perdagangan #${editingTrade.id} berhasil diperbarui (${formState.status}, Rp ${parsedAmount.toLocaleString('id-ID')})${syncedToDb ? '.' : ' — tersimpan lokal.'}`,
+          text: `Riwayat perdagangan #${editingTrade.id} diperbarui (${formState.status}, ${formatStakeRp(parsedAmount)}) & notifikasi diperbarui${syncedToDb ? '.' : ' — tersimpan lokal.'}`,
         });
       } else {
         const { trade, syncedToDb } = await tradeService.createTradeHistory({
           userId: formState.userId,
           market: formState.market.trim() || 'ETH/BTC',
           trx: formState.trx,
-          package: formState.package.trim() || '3 Jam',
+          package: formState.package.trim() || '10 Second',
           amount: parsedAmount,
           rateStake: parsedStake,
           rateEnd: parsedEnd,
           status: formState.status,
           date: isoDate,
         });
+        await syncBalanceAndNotification(null, trade);
+
         onMessage({
           type: 'success',
-          text: `Riwayat perdagangan #${trade.id} berhasil ditambahkan (${formState.status}, Rp ${parsedAmount.toLocaleString('id-ID')})${syncedToDb ? '.' : ' — tersimpan lokal.'}`,
+          text: `Riwayat perdagangan #${trade.id} ditambahkan (${formState.status}, ${formatStakeRp(parsedAmount)}) & notifikasi dikirim${syncedToDb ? '.' : ' — tersimpan lokal.'}`,
         });
       }
       setIsModalOpen(false);
@@ -523,6 +587,12 @@ const TradeHistoryAdminTab: React.FC<TradeHistoryAdminTabProps> = ({
                           <CheckIcon className="w-3.5 h-3.5" />
                         </button>
                       )}
+                    </div>
+                    <div className="text-[10px] text-[#009E78] font-semibold mt-1 tabular-nums">
+                      Win: {formatStakeRp(getWinPayout(draftVal !== undefined ? Number(draftVal) || 0 : trade.amount))}
+                      {getPosterTier(draftVal !== undefined ? Number(draftVal) || 0 : trade.amount)
+                        ? ` (${getPosterTier(draftVal !== undefined ? Number(draftVal) || 0 : trade.amount)!.paket})`
+                        : ` (${getWinPercentLabel(draftVal !== undefined ? Number(draftVal) || 0 : trade.amount)})`}
                     </div>
                   </td>
 
