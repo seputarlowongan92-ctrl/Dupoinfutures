@@ -24,7 +24,7 @@ interface TradeHistoryAdminTabProps {
 }
 
 const MARKET_PRESETS = ['ETH/BTC', 'BTC/USDT', 'ETH/USDT', 'EUR/USD', 'GBP/USD', 'XAU/USD'];
-const PACKAGE_PRESETS = ['10 Detik', '1 Menit', '5 Menit', '15 Menit', '30 Menit', '1 Jam', '3 Jam', '1 Hari'];
+const PACKAGE_PRESETS = ['10 Second', '1 Minute', '5 Minute', '15 Minute', '30 Minute', '1 Hour', '3 Hour', '1 Day'];
 
 const toLocalDateTimeInput = (iso: string): string => {
   const d = new Date(iso);

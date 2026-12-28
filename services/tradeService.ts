@@ -4,9 +4,12 @@ import { supabase } from './supabaseClient';
 const LOCAL_STORAGE_TRADES_KEY = 'dupoin_trade_history';
 
 const generateTradeId = (): string => {
-  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randomNum = Math.floor(100000 + Math.random() * 900000);
-  return `TRD-${dateStr}-${randomNum}`;
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789';
+  let suffix = '';
+  for (let i = 0; i < 10; i++) {
+    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return `IT${suffix}`;
 };
 
 const getLocalTrades = (): TradeHistoryItem[] => {
