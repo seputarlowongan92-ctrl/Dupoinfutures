@@ -191,7 +191,7 @@ export const register = async (userData: Omit<User, 'id' | 'username' | 'isAdmin
         is_admin: false,
         saved_bank_accounts: [],
         created_at: new Date().toISOString()
-      });
+      }, { onConflict: 'email' });
     } else {
       await supabase.from('profiles').upsert({
         id: newUser.id,
@@ -205,7 +205,7 @@ export const register = async (userData: Omit<User, 'id' | 'username' | 'isAdmin
         is_admin: false,
         saved_bank_accounts: [],
         created_at: new Date().toISOString()
-      });
+      }, { onConflict: 'email' });
     }
   } catch {
     // Supabase optional fallback
@@ -483,6 +483,10 @@ export const updateUserBalance = async (userId: string, newBalance: number): Pro
   }
 };
 
+let lastUsersDbError: string | null = null;
+
+export const getLastUsersDbError = (): string | null => lastUsersDbError;
+
 export const getAllUsers = async (): Promise<User[]> => {
   try {
     const { data: profiles, error } = await supabase
@@ -490,11 +494,17 @@ export const getAllUsers = async (): Promise<User[]> => {
       .select('*')
       .order('created_at', { ascending: false });
 
-    if (!error && profiles && profiles.length > 0) {
+    if (error) {
+      lastUsersDbError = error.message || 'Gagal membaca tabel profiles di Supabase.';
+      console.warn('Supabase getAllUsers error:', error);
+    } else if (profiles && profiles.length > 0) {
+      lastUsersDbError = null;
       return profiles.map((p: any) => mapProfileToUser(p, null));
+    } else {
+      lastUsersDbError = null;
     }
-  } catch {
-    // fallback to local users
+  } catch (err: any) {
+    lastUsersDbError = err?.message || 'Tidak dapat terhubung ke Supabase.';
   }
 
   const localUsers = getLocalUsers();
@@ -645,7 +655,44 @@ export const setPrimarySavedBankAccount = async (userId: string, accountId: stri
   return true;
 };
 
-export const adminCreateUser = async (userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }): Promise<User | null> => {
+export const syncLocalUsersToSupabase = async (): Promise<{ syncedCount: number; error: string | null }> => {
+  const localUsers = getLocalUsers();
+  if (localUsers.length === 0) return { syncedCount: 0, error: null };
+
+  try {
+    const rows = localUsers.map(u => ({
+      id: u.id,
+      email: u.email,
+      password: u.password || 'password123',
+      full_name: u.fullName,
+      username: u.username || u.email.split('@')[0],
+      phone_number: u.phoneNumber || '',
+      is_admin: Boolean(u.isAdmin),
+      is_verified: u.isVerified ?? true,
+      balance: Number(u.balance) || 0,
+      saved_bank_accounts: u.savedBankAccounts || [],
+    }));
+
+    const { error } = await supabase
+      .from('profiles')
+      .upsert(rows, { onConflict: 'email' });
+
+    if (error) {
+      lastUsersDbError = error.message;
+      return { syncedCount: 0, error: error.message };
+    }
+    lastUsersDbError = null;
+    return { syncedCount: rows.length, error: null };
+  } catch (err: any) {
+    const msg = err?.message || 'Gagal menghubungi Supabase.';
+    lastUsersDbError = msg;
+    return { syncedCount: 0, error: msg };
+  }
+};
+
+export const adminCreateUser = async (
+  userData: Omit<User, 'id' | 'username' | 'notifications'> & { password: string }
+): Promise<{ user: User | null; syncedToDb: boolean; dbError: string | null }> => {
   const localUsers = getLocalUsers();
   const userId = 'user-' + Date.now();
   const username = userData.email.split('@')[0];
@@ -676,6 +723,8 @@ export const adminCreateUser = async (userData: Omit<User, 'id' | 'username' | '
   saveLocalUsers(localUsers);
 
   // LANGSUNG SIMPAN KE TABEL DATABASE `profiles`
+  let syncedToDb = false;
+  let dbErrorMessage: string | null = null;
   try {
     const { error: dbError } = await supabase.from('profiles').insert([
       {
@@ -694,9 +743,16 @@ export const adminCreateUser = async (userData: Omit<User, 'id' | 'username' | '
     ]);
 
     if (dbError) {
+      dbErrorMessage = dbError.message;
+      lastUsersDbError = dbError.message;
       console.warn('Gagal menyimpan user baru ke tabel profiles:', dbError);
+    } else {
+      syncedToDb = true;
+      lastUsersDbError = null;
     }
-  } catch (dbErr) {
+  } catch (dbErr: any) {
+    dbErrorMessage = dbErr?.message || 'Tidak dapat terhubung ke tabel profiles di Supabase.';
+    lastUsersDbError = dbErrorMessage;
     console.warn('Error saat insert ke tabel profiles:', dbErr);
   }
 
@@ -711,7 +767,7 @@ export const adminCreateUser = async (userData: Omit<User, 'id' | 'username' | '
     // handled
   }
 
-  return newUser;
+  return { user: newUser, syncedToDb, dbError: dbErrorMessage };
 };
 
 export const verifyEmail = async (email: string) => true;

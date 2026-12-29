@@ -10,6 +10,7 @@ import {
   TIME_PACKAGES,
   MarketOption,
   parseDurationSeconds,
+  formatDHMS,
   formatCommaNumber,
   formatStakeRp,
   formatStakeDate,
@@ -30,6 +31,24 @@ import {
 
 type HistoryFilter = 'ALL' | TradeStatus;
 
+const DottedSpinnerIcon: React.FC = () => (
+  <svg
+    className="w-4 h-4 animate-spin text-white shrink-0"
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="3" r="2" fill="currentColor" fillOpacity="1" />
+    <circle cx="18.36" cy="5.64" r="1.8" fill="currentColor" fillOpacity="0.88" />
+    <circle cx="21" cy="12" r="1.6" fill="currentColor" fillOpacity="0.76" />
+    <circle cx="18.36" cy="18.36" r="1.5" fill="currentColor" fillOpacity="0.64" />
+    <circle cx="12" cy="21" r="1.4" fill="currentColor" fillOpacity="0.52" />
+    <circle cx="5.64" cy="18.36" r="1.3" fill="currentColor" fillOpacity="0.4" />
+    <circle cx="3" cy="12" r="1.2" fill="currentColor" fillOpacity="0.28" />
+    <circle cx="5.64" cy="5.64" r="1.1" fill="currentColor" fillOpacity="0.16" />
+  </svg>
+);
+
 const TradePage: React.FC = () => {
   const { user, refreshUser } = useAuth();
   const { balance, fetchTransactions } = useTransactions();
@@ -42,10 +61,11 @@ const TradePage: React.FC = () => {
   const [tradeTime, setTradeTime] = useState('10 Second');
   const [tradeHistory, setTradeHistory] = useState<TradeHistoryItem[]>([]);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('ALL');
-  const [activeStakeId, setActiveStakeId] = useState<string | null>(null);
+  const [selectedStakeId, setSelectedStakeId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(Date.now());
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
   const [tradeNotice, setTradeNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [pendingCloseNoticeId, setPendingCloseNoticeId] = useState<string | null>(null);
 
   const loadTradeHistory = useCallback(async () => {
     if (!user?.id) {
@@ -71,7 +91,7 @@ const TradePage: React.FC = () => {
     return () => window.removeEventListener('storage', handleStorage);
   }, [loadTradeHistory]);
 
-  // Mount TradingView chart matching reference video/screenshot
+  // Mount TradingView chart
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -117,14 +137,27 @@ const TradePage: React.FC = () => {
     };
   }, [selectedMarket.symbol]);
 
-  const activeStake = useMemo(
-    () => (activeStakeId ? tradeHistory.find((t) => t.id === activeStakeId) || null : null),
-    [activeStakeId, tradeHistory]
+  // All active Pending trades MUST remain visible at all times until timer finishes or Admin sets Win/Loss
+  const pendingTrades = useMemo(
+    () => tradeHistory.filter((t) => t.status === 'Pending'),
+    [tradeHistory]
   );
 
-  // Tick every 1 second when there is any pending trade
-  const hasPending = useMemo(() => tradeHistory.some((t) => t.status === 'Pending'), [tradeHistory]);
+  // Also allow viewing a completed (Win/Loss) trade when clicked in history or right after settlement
+  const visibleStakeCards = useMemo(() => {
+    const list: TradeHistoryItem[] = [...pendingTrades];
+    if (selectedStakeId) {
+      const selected = tradeHistory.find((t) => t.id === selectedStakeId);
+      if (selected && !list.some((t) => t.id === selected.id)) {
+        list.unshift(selected);
+      }
+    }
+    return list;
+  }, [pendingTrades, selectedStakeId, tradeHistory]);
 
+  const hasPending = pendingTrades.length > 0;
+
+  // Tick every 1 second while any position is Pending
   useEffect(() => {
     if (!hasPending) return;
     const interval = window.setInterval(() => {
@@ -133,14 +166,25 @@ const TradePage: React.FC = () => {
     return () => window.clearInterval(interval);
   }, [hasPending]);
 
-  // Settle any pending trade whose countdown has reached 0
+  // Poll every 4 seconds while any position is Pending so Admin Win/Loss changes reflect immediately
+  useEffect(() => {
+    if (!hasPending || !user?.id) return;
+    const pollInterval = window.setInterval(() => {
+      loadTradeHistory();
+      refreshUser();
+      fetchTransactions();
+    }, 4000);
+    return () => window.clearInterval(pollInterval);
+  }, [hasPending, user?.id, loadTradeHistory, refreshUser, fetchTransactions]);
+
+  // Settle any pending trade whose countdown has reached 00d 00h 00m 00s (works for 10s, 1h, 3h, 1d, etc.)
   const settleTrade = useCallback(
     async (trade: TradeHistoryItem) => {
       if (!user?.id || settlingIdsRef.current.has(trade.id)) return;
       settlingIdsRef.current.add(trade.id);
 
       try {
-        // Re-check latest state in case Admin already updated status to Win/Loss
+        // Re-check latest state in case Admin already changed status to Win/Loss
         const latestList = await tradeService.getUserTradeHistory(user.id);
         const latest = latestList.find((t) => t.id === trade.id);
         if (!latest || latest.status !== 'Pending') {
@@ -151,7 +195,6 @@ const TradePage: React.FC = () => {
         const marketObj = MARKET_OPTIONS.find((m) => m.label === latest.market) || MARKET_OPTIONS[0];
         const liveEndRate = await fetchLiveMarketRate(marketObj);
 
-        // Ensure rateEnd moves noticeably relative to rateStake for clear visual result
         let finalRateEnd = liveEndRate;
         if (Math.abs(finalRateEnd - latest.rateStake) < latest.rateStake * 0.0001) {
           const factor = (Math.random() * 0.003 + 0.0008) * (Math.random() > 0.5 ? 1 : -1);
@@ -184,6 +227,8 @@ const TradePage: React.FC = () => {
           })
         );
 
+        // Keep settled card open so user sees final WIN/LOSS result until they click Close
+        setSelectedStakeId(latest.id);
         await refreshUser();
         await fetchTransactions();
         await loadTradeHistory();
@@ -197,16 +242,15 @@ const TradePage: React.FC = () => {
   );
 
   useEffect(() => {
-    tradeHistory.forEach((trade) => {
-      if (trade.status !== 'Pending') return;
+    pendingTrades.forEach((trade) => {
       const startMs = new Date(trade.date).getTime();
       const durationSec = parseDurationSeconds(trade.package);
       const endMs = startMs + durationSec * 1000;
-      if (nowMs >= endMs && endMs - startMs <= 3600 * 1000) {
+      if (nowMs >= endMs) {
         settleTrade(trade);
       }
     });
-  }, [nowMs, tradeHistory, settleTrade]);
+  }, [nowMs, pendingTrades, settleTrade]);
 
   const handleStakeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawDigits = e.target.value.replace(/[^\d]/g, '');
@@ -246,7 +290,6 @@ const TradePage: React.FC = () => {
       const liveRate = await fetchLiveMarketRate(selectedMarket);
       const roundedRate = Number(liveRate.toFixed(selectedMarket.decimals));
 
-      // Deduct stake amount immediately (matching video at 00:09)
       const newBalance = Math.max(0, balance - numericAmount);
       await authService.updateUserBalance(user.id, newBalance);
 
@@ -262,7 +305,8 @@ const TradePage: React.FC = () => {
       });
 
       setNowMs(Date.now());
-      setActiveStakeId(trade.id);
+      setSelectedStakeId(trade.id);
+      setPendingCloseNoticeId(null);
       await refreshUser();
       await fetchTransactions();
       await loadTradeHistory();
@@ -276,6 +320,18 @@ const TradePage: React.FC = () => {
     } finally {
       setIsSubmittingTrade(false);
     }
+  };
+
+  const handleCloseStakeCard = (stake: TradeHistoryItem) => {
+    if (stake.status === 'Pending') {
+      // Never hide a Pending position until timer expires or Admin sets Win/Loss
+      setPendingCloseNoticeId(stake.id);
+      window.setTimeout(() => {
+        setPendingCloseNoticeId((prev) => (prev === stake.id ? null : prev));
+      }, 3500);
+      return;
+    }
+    setSelectedStakeId((prev) => (prev === stake.id ? null : prev));
   };
 
   const filteredHistory = useMemo(() => {
@@ -293,15 +349,6 @@ const TradePage: React.FC = () => {
     const startMs = new Date(trade.date).getTime();
     const endMs = startMs + parseDurationSeconds(trade.package) * 1000;
     return new Date(endMs).toISOString();
-  };
-
-  const formatCountdownLabel = (seconds: number): string => {
-    if (seconds < 60) return `${seconds}s left`;
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    if (mins < 60) return `${mins}m ${secs}s left`;
-    const hrs = Math.floor(mins / 60);
-    return `${hrs}h ${mins % 60}m left`;
   };
 
   return (
@@ -366,7 +413,7 @@ const TradePage: React.FC = () => {
           />
         </div>
 
-        {/* Bottom Control Bar matching reference video */}
+        {/* Bottom Control Bar */}
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 sm:gap-3 pt-1">
           {/* IDR Stake Input */}
           <div className="flex items-center bg-white border border-gray-300 focus-within:border-[#08B9ED] focus-within:ring-2 focus-within:ring-[#08B9ED]/20 rounded-md overflow-hidden w-full lg:max-w-[220px] transition-all">
@@ -404,7 +451,7 @@ const TradePage: React.FC = () => {
             <ChevronDownIcon className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9CA3AF]" />
           </div>
 
-          {/* Buy 100% / Sell 100% side by side on mobile */}
+          {/* Buy 100% / Sell 100% */}
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3 w-full lg:flex-1">
             <button
               onClick={() => handlePlaceTrade('BUY')}
@@ -447,150 +494,177 @@ const TradePage: React.FC = () => {
         )}
       </div>
 
-      {/* 3. Active / Selected Stake Detail Card (exact match to video) */}
-      {activeStake && (
-        <div
-          ref={stakeCardRef}
-          className="bg-white rounded-lg border border-gray-200 shadow-sm p-4 sm:p-5 animate-fade-in"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between gap-3 mb-3">
-            <h2 className="text-base sm:text-lg font-bold text-[#45545C] tracking-tight">
-              Stake [{activeStake.id}]
+      {/* 3. Persistent Active Stake Cards (matches reference screenshot exactly — never disappears while Pending) */}
+      {visibleStakeCards.map((stake, idx) => {
+        const remainingSec = getCountdownSeconds(stake);
+        const tier = getPosterTier(stake.amount);
+
+        return (
+          <div
+            key={stake.id}
+            ref={idx === 0 ? stakeCardRef : undefined}
+            className="bg-white rounded-md border border-gray-200/80 shadow-sm px-5 py-6 sm:px-7 sm:py-7 animate-fade-in"
+          >
+            {/* Title */}
+            <h2 className="text-[22px] sm:text-[26px] font-normal text-[#3F4D59] tracking-tight leading-snug mb-3">
+              Stake [{stake.id}]
             </h2>
-            <button
-              onClick={() => setActiveStakeId(null)}
-              className="px-3 py-1 rounded bg-[#FEE2E2] hover:bg-[#FECACA] text-[#E11D48] text-xs font-bold transition-colors cursor-pointer"
-            >
-              Close
-            </button>
-          </div>
 
-          {/* Outcome / Countdown Banner */}
-          {activeStake.status === 'Pending' && (
-            <div className="w-full rounded-md bg-[#00B87C] text-white font-bold text-center text-xs sm:text-sm py-2.5 px-3 mb-4 shadow-sm tabular-nums">
-              Potential WIN {formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)}) -{' '}
-              {formatCountdownLabel(getCountdownSeconds(activeStake))}
-            </div>
-          )}
-          {activeStake.status === 'Win' && (
-            <div className="w-full rounded-md bg-[#00C99A] text-white font-bold text-center text-xs sm:text-sm py-2.5 px-3 mb-4 shadow-sm tabular-nums">
-              You WIN {formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)})
-            </div>
-          )}
-          {activeStake.status === 'Loss' && (
-            <div className="w-full rounded-md bg-[#E11D48] text-white font-bold text-center text-xs sm:text-sm py-2.5 px-3 mb-4 shadow-sm tabular-nums">
-              You LOSS {formatStakeRp(activeStake.amount)} (0%)
-            </div>
-          )}
-
-          {/* Dotted Detail Rows */}
-          <div className="text-xs sm:text-sm">
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Stake date :</span>
-              <span className="text-[#45545C] font-bold text-right tabular-nums">
-                {formatStakeDate(activeStake.date)}
-              </span>
+            {/* Soft coral Close button right under title */}
+            <div className="mb-6">
+              <button
+                onClick={() => handleCloseStakeCard(stake)}
+                className="bg-[#FC9A7E] hover:bg-[#FA8664] text-white text-sm font-medium px-4 py-1.5 rounded transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+              {pendingCloseNoticeId === stake.id && stake.status === 'Pending' && (
+                <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-1.5 inline-block">
+                  Posisi sedang berjalan — kartu tetap tampil sampai waktu selesai atau hasil ditentukan Admin.
+                </p>
+              )}
             </div>
 
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Market :</span>
-              <span className="text-[#45545C] font-bold text-right">{activeStake.market}</span>
+            {/* Centered Countdown / Result Section */}
+            <div className="text-center pb-6 border-b border-gray-200/80">
+              {stake.status === 'Pending' && (
+                <>
+                  <div className="text-base sm:text-lg font-medium text-[#7A8691] mb-1.5">
+                    Time Remaining
+                  </div>
+                  <div className="text-[30px] sm:text-[36px] font-bold text-[#C82333] tracking-tight tabular-nums leading-none">
+                    {formatDHMS(remainingSec)}
+                  </div>
+                </>
+              )}
+              {stake.status === 'Win' && (
+                <>
+                  <div className="text-base sm:text-lg font-medium text-[#7A8691] mb-1.5">
+                    Result
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-bold text-[#00B87C] tracking-tight tabular-nums leading-tight">
+                    You WIN {formatStakeRp(getWinPayout(stake.amount))} ({getWinPercentLabel(stake.amount)})
+                  </div>
+                </>
+              )}
+              {stake.status === 'Loss' && (
+                <>
+                  <div className="text-base sm:text-lg font-medium text-[#7A8691] mb-1.5">
+                    Result
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-bold text-[#C82333] tracking-tight tabular-nums leading-tight">
+                    You LOSS {formatStakeRp(stake.amount)} (0%)
+                  </div>
+                </>
+              )}
             </div>
 
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Amount Stake :</span>
-              <div className="flex items-center gap-2">
-                {getPosterTier(activeStake.amount) && (
-                  <span className="px-2 py-0.5 rounded bg-[#08B9ED]/15 text-[#08B9ED] text-[10px] font-bold uppercase">
-                    PAKET {getPosterTier(activeStake.amount)!.paket}
-                  </span>
-                )}
-                <span className="text-[#45545C] font-bold text-right tabular-nums">
-                  {formatStakeRp(activeStake.amount)}
+            {/* Detail Rows (exact structure and labels from reference screenshot) */}
+            <div className="text-sm sm:text-[15px]">
+              <div className="flex items-center justify-between py-4 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Stake date :</span>
+                <span className="text-[#3F4D59] text-right tabular-nums">
+                  {formatStakeDate(stake.date)}
                 </span>
               </div>
-            </div>
 
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Type :</span>
-              <span
-                className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase text-white tracking-wide ${
-                  activeStake.trx === 'BUY' ? 'bg-[#00C99A]' : 'bg-[#FA7E6E]'
-                }`}
-              >
-                {activeStake.trx} {activeStake.package.toUpperCase()}
-              </span>
-            </div>
+              <div className="flex items-center justify-between py-4 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Market :</span>
+                <span className="text-[#3F4D59] text-right">{stake.market}</span>
+              </div>
 
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Date End :</span>
-              <span className="text-[#45545C] font-bold text-right tabular-nums">
-                {formatStakeDate(getDateEndIso(activeStake))}
-              </span>
-            </div>
+              <div className="flex items-center justify-between py-4 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Amount Stake :</span>
+                <div className="flex items-center gap-2">
+                  {tier && (
+                    <span className="px-2 py-0.5 rounded bg-[#08B9ED]/15 text-[#08B9ED] text-[10px] font-bold uppercase">
+                      PAKET {tier.paket}
+                    </span>
+                  )}
+                  <span className="text-[#3F4D59] text-right tabular-nums">
+                    {formatStakeRp(stake.amount)}
+                  </span>
+                </div>
+              </div>
 
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Rate Stake :</span>
-              <span className="text-[#45545C] font-bold text-right font-mono tabular-nums">
-                {formatMarketRate(activeStake.rateStake, activeStake.market)}
-              </span>
-            </div>
+              <div className="flex items-center justify-between py-3.5 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Type :</span>
+                <span
+                  className={`px-4 py-1.5 rounded-md text-xs sm:text-[13px] font-bold uppercase text-white tracking-wide ${
+                    stake.trx === 'BUY' ? 'bg-[#00B894]' : 'bg-[#E11D48]'
+                  }`}
+                >
+                  {stake.trx} {stake.package.toUpperCase()}
+                </span>
+              </div>
 
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Rate End :</span>
-              <span className="text-[#45545C] font-bold text-right font-mono tabular-nums">
-                {activeStake.status === 'Pending' || !activeStake.rateEnd
-                  ? '---'
-                  : formatMarketRate(activeStake.rateEnd, activeStake.market)}
-              </span>
-            </div>
+              <div className="flex items-center justify-between py-4 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Date End :</span>
+                <span className="text-[#3F4D59] text-right tabular-nums">
+                  {formatStakeDate(getDateEndIso(stake))}
+                </span>
+              </div>
 
-            <div className="flex items-center justify-between py-2.5 border-b border-dashed border-gray-200 gap-3">
-              <span className="text-[#89939D]">Status :</span>
-              {activeStake.status === 'Pending' && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold uppercase bg-[#F59E0B] text-white">
-                  <ClockIcon className="w-3.5 h-3.5" />
-                  PENDING
+              <div className="flex items-center justify-between py-4 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Rate Stake :</span>
+                <span className="text-[#3F4D59] text-right tabular-nums">
+                  {formatMarketRate(stake.rateStake, stake.market)}
                 </span>
-              )}
-              {activeStake.status === 'Win' && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold uppercase bg-[#00C99A] text-white">
-                  <CheckCircleIcon className="w-3.5 h-3.5" />
-                  WIN
-                </span>
-              )}
-              {activeStake.status === 'Loss' && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold uppercase bg-[#E11D48] text-white">
-                  <XCircleIcon className="w-3.5 h-3.5" />
-                  LOSS
-                </span>
-              )}
-            </div>
+              </div>
 
-            <div className="flex items-center justify-between pt-3 gap-3">
-              <span className="text-[#89939D]">Win/Loss :</span>
-              {activeStake.status === 'Pending' && (
-                <span className="text-[#45545C] font-bold text-right tabular-nums">
-                  {formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)})
+              <div className="flex items-center justify-between py-4 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Rate End :</span>
+                <span className="text-[#3F4D59] text-right tabular-nums">
+                  {stake.status === 'Pending' || !stake.rateEnd
+                    ? '---'
+                    : formatMarketRate(stake.rateEnd, stake.market)}
                 </span>
-              )}
-              {activeStake.status === 'Win' && (
-                <span className="text-[#00B87C] font-bold text-right tabular-nums">
-                  +{formatStakeRp(getWinPayout(activeStake.amount))} ({getWinPercentLabel(activeStake.amount)})
-                </span>
-              )}
-              {activeStake.status === 'Loss' && (
-                <span className="text-[#E11D48] font-bold text-right tabular-nums">
-                  -{formatStakeRp(activeStake.amount)} (0%)
-                </span>
-              )}
+              </div>
+
+              <div className="flex items-center justify-between py-3.5 border-b border-gray-200/80 gap-3">
+                <span className="text-[#7A8691]">Status :</span>
+                {stake.status === 'Pending' && (
+                  <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-md text-xs sm:text-[13px] font-bold uppercase bg-[#F6B024] text-white tracking-wide">
+                    <DottedSpinnerIcon />
+                    <span>PENDING</span>
+                  </span>
+                )}
+                {stake.status === 'Win' && (
+                  <span className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs sm:text-[13px] font-bold uppercase bg-[#00C99A] text-white tracking-wide">
+                    <CheckCircleIcon className="w-4 h-4" />
+                    <span>WIN</span>
+                  </span>
+                )}
+                {stake.status === 'Loss' && (
+                  <span className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md text-xs sm:text-[13px] font-bold uppercase bg-[#E11D48] text-white tracking-wide">
+                    <XCircleIcon className="w-4 h-4" />
+                    <span>LOSS</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between pt-4 gap-3">
+                <span className="text-[#7A8691]">Win/Lost :</span>
+                {stake.status === 'Pending' && (
+                  <span className="text-[#3F4D59] text-right">---</span>
+                )}
+                {stake.status === 'Win' && (
+                  <span className="text-[#00B87C] font-bold text-right tabular-nums">
+                    +{formatStakeRp(getWinPayout(stake.amount))} ({getWinPercentLabel(stake.amount)})
+                  </span>
+                )}
+                {stake.status === 'Loss' && (
+                  <span className="text-[#C82333] font-bold text-right tabular-nums">
+                    -{formatStakeRp(stake.amount)} (0%)
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })}
 
-      {/* 4. Riwayat Perdagangan Card (matching video filter tabs & columns) */}
+      {/* 4. Riwayat Perdagangan Card */}
       <div className="bg-white rounded-md border border-gray-200/80 overflow-hidden shadow-sm">
         <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-gray-100">
           <h2 className="text-lg sm:text-xl font-bold text-[#45545C] mb-3">Riwayat Perdagangan</h2>
@@ -628,7 +702,7 @@ const TradePage: React.FC = () => {
                 <th className="px-4 py-3.5 whitespace-nowrap">Rate Stake</th>
                 <th className="px-4 py-3.5 whitespace-nowrap">Rate End</th>
                 <th className="px-4 py-3.5 text-center whitespace-nowrap">Status</th>
-                <th className="px-4 py-3.5 text-right whitespace-nowrap">Win/Loss</th>
+                <th className="px-4 py-3.5 text-right whitespace-nowrap">Win/Lost</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-xs text-[#45545C]">
@@ -645,13 +719,13 @@ const TradePage: React.FC = () => {
                   <tr
                     key={item.id}
                     className={`hover:bg-slate-50 transition-colors ${
-                      activeStakeId === item.id ? 'bg-[#08B9ED]/5' : ''
+                      selectedStakeId === item.id || item.status === 'Pending' ? 'bg-[#08B9ED]/5' : ''
                     }`}
                   >
                     <td className="px-4 py-3.5 whitespace-nowrap">
                       <button
                         onClick={() => {
-                          setActiveStakeId(item.id);
+                          setSelectedStakeId(item.id);
                           window.setTimeout(() => {
                             stakeCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                           }, 50);
@@ -668,7 +742,7 @@ const TradePage: React.FC = () => {
                     <td className="px-4 py-3.5 whitespace-nowrap">
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-white ${
-                          item.trx === 'BUY' ? 'bg-[#00C99A]' : 'bg-[#FA7E6E]'
+                          item.trx === 'BUY' ? 'bg-[#00B894]' : 'bg-[#E11D48]'
                         }`}
                       >
                         {item.trx} {item.package.toUpperCase()}
@@ -697,7 +771,7 @@ const TradePage: React.FC = () => {
                         </span>
                       )}
                       {item.status === 'Pending' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-[#F59E0B] text-white">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-[#F6B024] text-white">
                           PENDING
                         </span>
                       )}
@@ -709,13 +783,9 @@ const TradePage: React.FC = () => {
                         </span>
                       )}
                       {item.status === 'Loss' && (
-                        <span className="text-[#E11D48]">-{formatStakeRp(item.amount)} (0%)</span>
+                        <span className="text-[#C82333]">-{formatStakeRp(item.amount)} (0%)</span>
                       )}
-                      {item.status === 'Pending' && (
-                        <span className="text-[#89939D]">
-                          {formatStakeRp(getWinPayout(item.amount))} ({getWinPercentLabel(item.amount)})
-                        </span>
-                      )}
+                      {item.status === 'Pending' && <span className="text-[#89939D]">---</span>}
                     </td>
                   </tr>
                 ))

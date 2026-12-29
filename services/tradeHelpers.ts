@@ -41,6 +41,16 @@ export const parseDurationSeconds = (pkg: string): number => {
   return 10;
 };
 
+export const formatDHMS = (totalSeconds: number): string => {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const days = Math.floor(safe / 86400);
+  const hours = Math.floor((safe % 86400) / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(days)}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
+};
+
 export const formatCommaNumber = (value: number): string => {
   if (!Number.isFinite(value)) return '0';
   return Math.round(value)

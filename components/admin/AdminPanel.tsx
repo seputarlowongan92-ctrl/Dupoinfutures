@@ -3,6 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useTransactions } from '../../context/TransactionContext';
 import { Transaction, TransactionStatus, User, CompanyBankInfo, WithdrawalTransaction, TradeHistoryItem } from '../../types';
 import * as tradeService from '../../services/tradeService';
+import * as authService from '../../services/authService';
+import { getSupabaseConfigIssue } from '../../services/supabaseClient';
 import TradeHistoryAdminTab from './TradeHistoryAdminTab';
 import Button from '../common/Button';
 import Input from '../common/Input';
@@ -53,6 +55,8 @@ const AdminPanel: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'WITHDRAWAL' | 'DEPOSIT' | 'TRANSFER'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'SUCCESS' | 'REJECTED'>('ALL');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isSyncingUsers, setIsSyncingUsers] = useState(false);
+  const [dbWarning, setDbWarning] = useState<string | null>(getSupabaseConfigIssue());
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Balance Modal State
@@ -96,6 +100,9 @@ const AdminPanel: React.FC = () => {
       setUsers(fetchedUsers);
       setTransactions(fetchedTransactions);
       setTradeHistory(fetchedTrades);
+      const configIssue = getSupabaseConfigIssue();
+      const usersErr = authService.getLastUsersDbError();
+      setDbWarning(configIssue || usersErr || null);
     } catch (error) {
       console.error("Error loading admin data", error);
     } finally {
@@ -191,7 +198,7 @@ const AdminPanel: React.FC = () => {
     }
 
     try {
-      const success = await adminCreateUser({
+      const result = await adminCreateUser({
         fullName: createData.fullName,
         email: createData.email,
         phoneNumber: createData.phoneNumber,
@@ -201,7 +208,7 @@ const AdminPanel: React.FC = () => {
         isVerified: createData.isVerified
       });
 
-      if (success) {
+      if (result.success) {
         setIsCreateModalOpen(false);
         setCreateData({
           fullName: '',
@@ -212,6 +219,18 @@ const AdminPanel: React.FC = () => {
           isAdmin: false,
           isVerified: true
         });
+        if (result.syncedToDb) {
+          setActionMessage({
+            type: 'success',
+            text: 'Pengguna baru berhasil ditambahkan dan tersimpan ke tabel profiles Supabase.',
+          });
+        } else {
+          setActionMessage({
+            type: 'error',
+            text: `Pengguna tersimpan lokal saja — gagal masuk ke Supabase: ${result.dbError || 'Periksa VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY'}`,
+          });
+        }
+        setTimeout(() => setActionMessage(null), 8000);
         await loadData();
       } else {
         setCreateError("Gagal menambahkan pengguna. Email mungkin sudah terdaftar.");
@@ -220,6 +239,28 @@ const AdminPanel: React.FC = () => {
       setCreateError("Terjadi kesalahan saat membuat pengguna.");
     } finally {
       setCreateLoading(false);
+    }
+  };
+
+  const handleSyncUsersToSupabase = async () => {
+    setIsSyncingUsers(true);
+    try {
+      const res = await authService.syncLocalUsersToSupabase();
+      if (res.error) {
+        setActionMessage({
+          type: 'error',
+          text: `Gagal sinkron ke Supabase: ${res.error}`,
+        });
+      } else {
+        setActionMessage({
+          type: 'success',
+          text: `${res.syncedCount} data user berhasil disinkronkan ke tabel profiles Supabase.`,
+        });
+      }
+      setTimeout(() => setActionMessage(null), 6000);
+      await loadData();
+    } finally {
+      setIsSyncingUsers(false);
     }
   };
 
@@ -300,11 +341,17 @@ const AdminPanel: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center flex-wrap gap-2">
             <h2 className="text-2xl sm:text-3xl font-bold text-[#45545C]">Admin Control Panel</h2>
-            <span className="bg-[#08B9ED]/15 text-[#08B9ED] text-xs font-bold px-2.5 py-0.5 rounded-full">
-              Live Database Connected
-            </span>
+            {dbWarning ? (
+              <span className="bg-red-100 text-red-700 text-xs font-bold px-2.5 py-0.5 rounded-full border border-red-200">
+                Supabase Bermasalah (Mode Lokal)
+              </span>
+            ) : (
+              <span className="bg-[#08B9ED]/15 text-[#08B9ED] text-xs font-bold px-2.5 py-0.5 rounded-full">
+                Live Database Connected
+              </span>
+            )}
           </div>
           <p className="text-[#89939D] text-sm mt-0.5">
             Kelola transaksi member, persetujuan penarikan (Pending / Done / Reject), dan akun pengguna.
@@ -759,14 +806,32 @@ const AdminPanel: React.FC = () => {
         {/* ===================== TAB: USERS MANAGEMENT ===================== */}
         {activeTab === 'users' && (
           <div className="p-6">
-            <div className="flex justify-between items-center mb-6">
+            {dbWarning && (
+              <div className="mb-5 p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm">
+                <p className="font-bold mb-1">Koneksi Supabase ke tabel `profiles` gagal:</p>
+                <p>{dbWarning}</p>
+              </div>
+            )}
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-3">
               <h3 className="text-xl font-bold text-[#45545C]">
                 Profil Pengguna Terdaftar ({users.length})
               </h3>
-              <Button variant="primary" size="sm" onClick={() => setIsCreateModalOpen(true)}>
-                <UserPlusIcon className="w-4 h-4 mr-2" />
-                Tambah Pengguna Baru
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleSyncUsersToSupabase}
+                  isLoading={isSyncingUsers}
+                  disabled={isSyncingUsers}
+                >
+                  <ArrowPathIcon className="w-4 h-4 mr-1.5" />
+                  Sync ke Supabase
+                </Button>
+                <Button variant="primary" size="sm" onClick={() => setIsCreateModalOpen(true)}>
+                  <UserPlusIcon className="w-4 h-4 mr-2" />
+                  Tambah Pengguna Baru
+                </Button>
+              </div>
             </div>
             
             <div className="overflow-x-auto border border-gray-200 rounded-xl shadow-sm">
