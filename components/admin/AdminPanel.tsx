@@ -6,6 +6,7 @@ import * as tradeService from '../../services/tradeService';
 import * as authService from '../../services/authService';
 import { getSupabaseConfigIssue } from '../../services/supabaseClient';
 import TradeHistoryAdminTab from './TradeHistoryAdminTab';
+import UserNotificationsModal from './UserNotificationsModal';
 import Button from '../common/Button';
 import Input from '../common/Input';
 import { 
@@ -27,7 +28,9 @@ import {
     ArrowPathIcon,
     ArrowDownTrayIcon,
     ArrowUpTrayIcon,
-    ChartBarIcon
+    ChartBarIcon,
+    BellIcon,
+    ExclamationTriangleIcon
 } from '@heroicons/react/24/outline';
 
 const AdminPanel: React.FC = () => {
@@ -78,6 +81,11 @@ const AdminPanel: React.FC = () => {
   });
   const [createError, setCreateError] = useState<string | null>(null);
   const [createLoading, setCreateLoading] = useState(false);
+
+  // User Notifications & Delete Account Modal State
+  const [notifUser, setNotifUser] = useState<User | null>(null);
+  const [userToDelete, setUserToDelete] = useState<User | null>(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
 
   useEffect(() => {
     setBankList(companyBankInfoList);
@@ -261,6 +269,49 @@ const AdminPanel: React.FC = () => {
       await loadData();
     } finally {
       setIsSyncingUsers(false);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!userToDelete) return;
+    if (user && userToDelete.id === user.id) {
+      setActionMessage({
+        type: 'error',
+        text: 'Tidak dapat menghapus akun admin yang sedang digunakan.',
+      });
+      setUserToDelete(null);
+      setTimeout(() => setActionMessage(null), 5000);
+      return;
+    }
+
+    setIsDeletingUser(true);
+    try {
+      const targetName = userToDelete.fullName || userToDelete.email;
+      const res = await authService.adminDeleteUser(userToDelete.id);
+      setUserToDelete(null);
+
+      if (res.dbError) {
+        setActionMessage({
+          type: 'error',
+          text: `Akun "${targetName}" dihapus lokal, namun gagal di Supabase: ${res.dbError}`,
+        });
+      } else {
+        setActionMessage({
+          type: 'success',
+          text: `Akun "${targetName}" beserta notifikasi, transaksi, dan riwayat trade berhasil dihapus.`,
+        });
+      }
+      setTimeout(() => setActionMessage(null), 6000);
+      await loadData();
+      await fetchTransactions();
+    } catch {
+      setActionMessage({
+        type: 'error',
+        text: 'Terjadi kesalahan saat menghapus akun pengguna.',
+      });
+      setTimeout(() => setActionMessage(null), 5000);
+    } finally {
+      setIsDeletingUser(false);
     }
   };
 
@@ -877,13 +928,22 @@ const AdminPanel: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-xs font-medium">
-                        <div className="flex space-x-2 justify-end">
+                        <div className="flex flex-wrap gap-2 justify-end">
                           <Button
                             variant="secondary"
                             size="sm"
                             onClick={() => openBalanceModal(u)}
                           >
                             Ubah Saldo
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setNotifUser(u)}
+                            title="Kelola & bersihkan notifikasi user"
+                          >
+                            <BellIcon className="w-3.5 h-3.5 mr-1" />
+                            Notif
                           </Button>
                           <Button
                             variant={u.isVerified ? 'danger' : 'primary'}
@@ -894,6 +954,16 @@ const AdminPanel: React.FC = () => {
                             }}
                           >
                             {u.isVerified ? 'Nonaktifkan' : 'Aktifkan'}
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={u.id === user.id}
+                            onClick={() => setUserToDelete(u)}
+                            title={u.id === user.id ? 'Tidak dapat menghapus akun sendiri' : 'Hapus akun user'}
+                          >
+                            <TrashIcon className="w-3.5 h-3.5 mr-1" />
+                            Hapus
                           </Button>
                         </div>
                       </td>
@@ -1168,6 +1238,70 @@ const AdminPanel: React.FC = () => {
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* User Notifications Manager Modal */}
+      {notifUser && (
+        <UserNotificationsModal
+          targetUser={notifUser}
+          onClose={() => setNotifUser(null)}
+          onMessage={(msg) => {
+            setActionMessage(msg);
+            setTimeout(() => setActionMessage(null), 5000);
+          }}
+          onChanged={async () => {
+            await loadData();
+            await fetchTransactions();
+          }}
+        />
+      )}
+
+      {/* Delete User Confirmation Modal */}
+      {userToDelete && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-gray-100 overflow-hidden">
+            <div className="p-6">
+              <div className="flex items-start space-x-3">
+                <div className="p-2.5 bg-red-50 rounded-full text-[#F20D16] flex-shrink-0">
+                  <ExclamationTriangleIcon className="w-6 h-6" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-lg font-bold text-[#45545C]">Hapus Akun Pengguna?</h3>
+                  <p className="text-sm text-[#89939D] mt-1">
+                    Anda akan menghapus akun{' '}
+                    <span className="font-semibold text-[#45545C]">{userToDelete.fullName}</span>{' '}
+                    ({userToDelete.email}).
+                  </p>
+                  <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg p-3 mt-3">
+                    Profil user, seluruh notifikasi, riwayat transaksi, dan riwayat perdagangan milik akun ini akan ikut dihapus permanen. Tindakan ini tidak dapat dibatalkan.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 flex space-x-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  fullWidth
+                  disabled={isDeletingUser}
+                  onClick={() => setUserToDelete(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  fullWidth
+                  isLoading={isDeletingUser}
+                  disabled={isDeletingUser}
+                  onClick={handleConfirmDeleteUser}
+                >
+                  Ya, Hapus Akun
+                </Button>
+              </div>
+            </div>
           </div>
         </div>
       )}

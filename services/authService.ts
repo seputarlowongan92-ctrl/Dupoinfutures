@@ -463,6 +463,147 @@ export const replaceTradeNotification = async (
   await addUserNotification(userId, message);
 };
 
+export const deleteUserNotification = async (
+  userId: string,
+  notificationId: string
+): Promise<{ success: boolean; syncedToDb: boolean; dbError: string | null }> => {
+  const localUsers = getLocalUsers();
+  const u = localUsers.find(user => user.id === userId);
+  if (u && Array.isArray(u.notifications)) {
+    u.notifications = u.notifications.filter(n => n.id !== notificationId);
+    saveLocalUsers(localUsers);
+    const session = getLocalSession();
+    if (session && session.id === userId) {
+      session.notifications = u.notifications;
+      setLocalSession(session);
+    }
+  }
+
+  let syncedToDb = false;
+  let dbError: string | null = null;
+  try {
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('id', notificationId)
+      .eq('user_id', userId);
+    if (error) {
+      dbError = error.message;
+      console.warn('Gagal menghapus notifikasi di Supabase:', error);
+    } else {
+      syncedToDb = true;
+    }
+  } catch (err: any) {
+    dbError = err?.message || 'Tidak dapat terhubung ke Supabase.';
+  }
+
+  return { success: true, syncedToDb, dbError };
+};
+
+export const clearUserNotifications = async (
+  userId: string
+): Promise<{ success: boolean; syncedToDb: boolean; dbError: string | null }> => {
+  const localUsers = getLocalUsers();
+  const u = localUsers.find(user => user.id === userId);
+  if (u) {
+    u.notifications = [];
+    saveLocalUsers(localUsers);
+    const session = getLocalSession();
+    if (session && session.id === userId) {
+      session.notifications = [];
+      setLocalSession(session);
+    }
+  }
+
+  let syncedToDb = false;
+  let dbError: string | null = null;
+  try {
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('user_id', userId);
+    if (error) {
+      dbError = error.message;
+      console.warn('Gagal membersihkan notifikasi di Supabase:', error);
+    } else {
+      syncedToDb = true;
+    }
+  } catch (err: any) {
+    dbError = err?.message || 'Tidak dapat terhubung ke Supabase.';
+  }
+
+  return { success: true, syncedToDb, dbError };
+};
+
+export const adminDeleteUser = async (
+  userId: string
+): Promise<{ success: boolean; syncedToDb: boolean; dbError: string | null }> => {
+  // Remove user from local cache
+  const localUsers = getLocalUsers();
+  saveLocalUsers(localUsers.filter(u => u.id !== userId));
+
+  // Clean up related local transactions & trade history caches
+  try {
+    const rawTxs = localStorage.getItem('dupoin_transactions');
+    if (rawTxs) {
+      const parsedTxs = JSON.parse(rawTxs);
+      if (Array.isArray(parsedTxs)) {
+        localStorage.setItem(
+          'dupoin_transactions',
+          JSON.stringify(parsedTxs.filter((t: any) => t.userId !== userId))
+        );
+      }
+    }
+  } catch {
+    // ignore cache cleanup error
+  }
+
+  try {
+    const rawTrades = localStorage.getItem('dupoin_trade_history');
+    if (rawTrades) {
+      const parsedTrades = JSON.parse(rawTrades);
+      if (Array.isArray(parsedTrades)) {
+        localStorage.setItem(
+          'dupoin_trade_history',
+          JSON.stringify(parsedTrades.filter((t: any) => t.userId !== userId))
+        );
+      }
+    }
+  } catch {
+    // ignore cache cleanup error
+  }
+
+  // Delete related records and profile from Supabase
+  let syncedToDb = false;
+  let dbError: string | null = null;
+  try {
+    await Promise.all([
+      supabase.from('notifications').delete().eq('user_id', userId),
+      supabase.from('transactions').delete().eq('user_id', userId),
+      supabase.from('trade_history').delete().eq('user_id', userId),
+    ]);
+
+    const { error } = await supabase
+      .from('profiles')
+      .delete()
+      .eq('id', userId);
+
+    if (error) {
+      dbError = error.message;
+      lastUsersDbError = error.message;
+      console.warn('Gagal menghapus akun di Supabase:', error);
+    } else {
+      syncedToDb = true;
+      lastUsersDbError = null;
+    }
+  } catch (err: any) {
+    dbError = err?.message || 'Tidak dapat terhubung ke Supabase.';
+    lastUsersDbError = dbError;
+  }
+
+  return { success: true, syncedToDb, dbError };
+};
+
 export const updateUserBalance = async (userId: string, newBalance: number): Promise<void> => {
   const localUsers = getLocalUsers();
   const u = localUsers.find(user => user.id === userId);
